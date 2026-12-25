@@ -1,0 +1,5 @@
+sdk.dir=/path/to/Android/Sdk
+
+# Optional production AdMob IDs. Leave unset to use Google's official test IDs.
+# ADMOB_APP_ID=ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy
+# ADMOB_BANNER_UNIT_ID=ca-app-pub-xxxxxxxxxxxxxxxx/zzzzzzzzzz
