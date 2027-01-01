@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextDecoration
@@ -69,9 +72,10 @@ fun TodayScreen(
     val haptics = LocalHapticFeedback.current
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(onClick = { editor = EditorTarget.New }) {
-                Icon(Icons.Filled.Add, contentDescription = "Add")
+                Icon(Icons.Filled.Add, contentDescription = "Add habit or reminder")
             }
         },
     ) { padding ->
@@ -97,7 +101,8 @@ fun TodayScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .clip(RoundedCornerShape(8.dp))
+                            .semantics { contentDescription = "Today's habit completion ${(state.completionRate * 100).toInt()} percent" },
                     )
                     Text(
                         "${(state.completionRate * 100).toInt()}% of today's habits",
@@ -203,14 +208,21 @@ private fun HabitCard(row: HabitRow, onToggle: () -> Unit, onEdit: () -> Unit) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(checkColor)
-                    .clickable(onClick = onToggle),
+                    .clickable(onClick = onToggle)
+                    .semantics {
+                        contentDescription = if (row.completed) {
+                            "Mark ${row.habit.title} incomplete"
+                        } else {
+                            "Mark ${row.habit.title} complete"
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 if (row.completed) {
-                    Icon(Icons.Filled.Check, contentDescription = "Completed", tint = MaterialTheme.colorScheme.onPrimary)
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -262,7 +274,7 @@ private fun ReminderCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 FilledTonalButton(onClick = onComplete) { Text("Complete") }
-                TextButton(onClick = onSnooze) { Text("Snooze 10m") }
+                TextButton(onClick = onSnooze) { Text("Snooze") }
             }
         }
     }

@@ -17,14 +17,15 @@ object ReminderLogic {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): Reminder {
         if (reminder.recurrence == Recurrence.NONE) {
-            return reminder.copy(completed = true, snoozedUntilMillis = null)
+            return reminder.copy(completed = true, snoozedUntilMillis = null, lastFiredDueMillis = null)
         }
         val next = nextOccurrenceAfter(reminder, nowMillis, zoneId)
-            ?: return reminder.copy(completed = true, snoozedUntilMillis = null)
+            ?: return reminder.copy(completed = true, snoozedUntilMillis = null, lastFiredDueMillis = null)
         return reminder.copy(
             dueAtMillis = next,
             completed = false,
             snoozedUntilMillis = null,
+            lastFiredDueMillis = null,
         )
     }
 
@@ -38,7 +39,12 @@ object ReminderLogic {
         if (effective >= nowMillis) return reminder
         if (reminder.recurrence == Recurrence.NONE) return reminder
         val next = nextOccurrenceAfter(reminder, nowMillis, zoneId) ?: return reminder
-        return reminder.copy(dueAtMillis = next, snoozedUntilMillis = null, completed = false)
+        return reminder.copy(
+            dueAtMillis = next,
+            snoozedUntilMillis = null,
+            completed = false,
+            lastFiredDueMillis = null,
+        )
     }
 
     fun nextOccurrenceAfter(

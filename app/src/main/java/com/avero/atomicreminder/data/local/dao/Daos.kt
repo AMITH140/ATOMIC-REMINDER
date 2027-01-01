@@ -43,6 +43,9 @@ interface HabitCheckInDao {
     @Query("SELECT * FROM habit_check_ins")
     suspend fun getAll(): List<HabitCheckInEntity>
 
+    @Query("SELECT * FROM habit_check_ins WHERE habitId = :habitId AND epochDay = :epochDay LIMIT 1")
+    suspend fun get(habitId: Long, epochDay: Long): HabitCheckInEntity?
+
     @Query("SELECT * FROM habit_check_ins WHERE epochDay = :epochDay")
     fun observeForDay(epochDay: Long): Flow<List<HabitCheckInEntity>>
 

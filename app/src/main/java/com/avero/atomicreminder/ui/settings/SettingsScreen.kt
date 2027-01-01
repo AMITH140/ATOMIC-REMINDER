@@ -3,6 +3,7 @@ package com.avero.atomicreminder.ui.settings
 import android.app.AlarmManager
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,10 +25,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.avero.atomicreminder.AtomicReminderApplication
 import com.avero.atomicreminder.BuildConfig
+import com.avero.atomicreminder.R
 
 @Composable
 fun SettingsScreen(
@@ -38,6 +42,14 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val activity = context as? android.app.Activity
+    val adsConsent = (context.applicationContext as AtomicReminderApplication).container.adsConsent
+    val privacyOptionsRequired by adsConsent.privacyOptionsRequired.collectAsStateWithLifecycle()
+    val exactAlarmsAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+    } else {
+        true
+    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) viewModel.exportBackup(uri)
     }
@@ -70,16 +82,17 @@ fun SettingsScreen(
                     if (!notificationGranted) {
                         Button(onClick = onRequestNotifications) { Text("Allow notifications") }
                     }
-                    OutlinedButton(onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            val alarmManager = context.getSystemService(AlarmManager::class.java)
-                            if (!alarmManager.canScheduleExactAlarms()) {
-                                context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                    data = Uri.parse("package:${context.packageName}")
-                                })
-                            }
-                        }
-                    }) { Text("Exact alarm access") }
+                    Text(
+                        if (exactAlarmsAllowed) stringResource(R.string.exact_alarm_granted) else stringResource(R.string.exact_alarm_needed),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!exactAlarmsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        OutlinedButton(onClick = {
+                            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = "package:${context.packageName}".toUri()
+                            })
+                        }) { Text(stringResource(R.string.allow_exact_alarms)) }
+                    }
                     Text("Snooze length: ${settings.snoozeMinutes} minutes", style = MaterialTheme.typography.bodyMedium)
                     OutlinedButton(onClick = {
                         val next = if (settings.snoozeMinutes >= 30) 10 else settings.snoozeMinutes + 5
@@ -110,11 +123,11 @@ fun SettingsScreen(
                     Text(
                         "Atomic Reminder stores habits, reminders, and focus sessions locally. A single adaptive banner may appear on Today and Progress. Ads never appear during a Focus session and never block check-in, snooze, or complete actions. If an ad cannot load, the banner slot collapses.",
                     )
-                    Text(
-                        "This build uses AdMob App ID ${BuildConfig.ADMOB_APP_ID}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (privacyOptionsRequired && activity != null) {
+                        OutlinedButton(onClick = { adsConsent.showPrivacyOptions(activity) }) {
+                            Text(stringResource(R.string.privacy_options))
+                        }
+                    }
                     Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 }
             }

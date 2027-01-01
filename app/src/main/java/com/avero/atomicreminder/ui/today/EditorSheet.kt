@@ -73,7 +73,12 @@ fun EditorSheet(
     var title by remember { mutableStateOf(if (kind == "habit") initialHabit.title else initialReminder.title) }
     var category by remember { mutableStateOf(if (kind == "habit") initialHabit.category else initialReminder.category) }
     var note by remember { mutableStateOf(if (kind == "habit") initialHabit.cueNote else initialReminder.notes) }
-    var daysMask by remember { mutableIntStateOf(if (kind == "habit") initialHabit.daysMask else initialReminder.daysMask.coerceAtLeast(Weekdays.ALL)) }
+    var daysMask by remember {
+        mutableIntStateOf(
+            if (kind == "habit") initialHabit.daysMask
+            else initialReminder.daysMask.takeIf { it != 0 } ?: Weekdays.ALL,
+        )
+    }
     var reminderEnabled by remember { mutableStateOf(initialHabit.reminderMinutes != null) }
     var hour by remember {
         mutableIntStateOf(
@@ -179,9 +184,21 @@ fun EditorSheet(
                             ),
                         )
                     } else {
-                        val due = LocalDateTime.of(LocalDate.now(), LocalTime.of(hour, minute))
-                            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                            .let { if (it < System.currentTimeMillis() && recurrence == Recurrence.NONE) it + 24 * 60 * 60 * 1000L else it }
+                        val zone = ZoneId.systemDefault()
+                        val originalDate = Instant.ofEpochMilli(initialReminder.dueAtMillis).atZone(zone).toLocalDate()
+                        val date = if (target is EditorTarget.ReminderEdit) originalDate else LocalDate.now()
+                        val due = LocalDateTime.of(date, LocalTime.of(hour, minute))
+                            .atZone(zone).toInstant().toEpochMilli()
+                            .let { millis ->
+                                if (target !is EditorTarget.ReminderEdit &&
+                                    millis < System.currentTimeMillis() &&
+                                    recurrence == Recurrence.NONE
+                                ) {
+                                    millis + 24 * 60 * 60 * 1000L
+                                } else {
+                                    millis
+                                }
+                            }
                         onSaveReminder(
                             initialReminder.copy(
                                 title = title.trim(),

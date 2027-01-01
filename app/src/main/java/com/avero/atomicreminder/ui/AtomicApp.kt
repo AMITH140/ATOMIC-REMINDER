@@ -45,6 +45,7 @@ fun AtomicApp(
     notificationGranted: Boolean,
     onRequestNotifications: () -> Unit,
     openFocus: Boolean,
+    onOpenFocusConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
@@ -53,7 +54,10 @@ fun AtomicApp(
     val settings by appViewModel.settings.collectAsStateWithLifecycle()
 
     LaunchedEffect(openFocus) {
-        if (openFocus) navController.navigate("focus")
+        if (openFocus) {
+            navController.navigate("focus")
+            onOpenFocusConsumed()
+        }
     }
 
     if (!settings.onboardingComplete) {

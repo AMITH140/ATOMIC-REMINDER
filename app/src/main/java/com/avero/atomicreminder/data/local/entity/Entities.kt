@@ -40,6 +40,7 @@ data class ReminderEntity(
     val completed: Boolean,
     val snoozedUntilMillis: Long?,
     val createdAtMillis: Long,
+    val lastFiredDueMillis: Long? = null,
 )
 
 @Entity(tableName = "focus_sessions")

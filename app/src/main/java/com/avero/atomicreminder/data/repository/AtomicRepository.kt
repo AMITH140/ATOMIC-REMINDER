@@ -1,6 +1,8 @@
 package com.avero.atomicreminder.data.repository
 
+import androidx.room.withTransaction
 import com.avero.atomicreminder.data.backup.BackupCheckIn
+import com.avero.atomicreminder.data.backup.BackupCodec
 import com.avero.atomicreminder.data.backup.BackupFocusSession
 import com.avero.atomicreminder.data.backup.BackupHabit
 import com.avero.atomicreminder.data.backup.BackupPayload
@@ -19,16 +21,8 @@ import com.avero.atomicreminder.domain.Reminder
 import com.avero.atomicreminder.domain.ReminderLogic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 class AtomicRepository(private val db: AtomicDatabase) {
-    private val json = Json {
-        prettyPrint = true
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-
     fun observeHabits(): Flow<List<Habit>> = db.habitDao().observeActive().map { list -> list.map { it.toDomain() } }
     fun observeCheckIns(): Flow<List<HabitCheckIn>> = db.checkInDao().observeAll().map { list -> list.map { it.toDomain() } }
     fun observeReminders(): Flow<List<Reminder>> = db.reminderDao().observeAll().map { list -> list.map { it.toDomain() } }
@@ -54,9 +48,12 @@ class AtomicRepository(private val db: AtomicDatabase) {
         db.habitDao().delete(id)
     }
 
+    suspend fun isHabitCheckedIn(habitId: Long, epochDay: Long): Boolean =
+        db.checkInDao().get(habitId, epochDay) != null
+
     suspend fun toggleCheckIn(habitId: Long, epochDay: Long, nowMillis: Long) {
-        val existing = db.checkInDao().getAll().any { it.habitId == habitId && it.epochDay == epochDay }
-        if (existing) {
+        val existing = db.checkInDao().get(habitId, epochDay)
+        if (existing != null) {
             db.checkInDao().delete(habitId, epochDay)
         } else {
             db.checkInDao().upsert(
@@ -91,9 +88,18 @@ class AtomicRepository(private val db: AtomicDatabase) {
 
     suspend fun snoozeReminder(id: Long, nowMillis: Long, minutes: Int): Reminder? {
         val current = reminder(id) ?: return null
-        val updated = current.copy(snoozedUntilMillis = ReminderLogic.snooze(nowMillis, minutes), completed = false)
+        val updated = current.copy(
+            snoozedUntilMillis = ReminderLogic.snooze(nowMillis, minutes),
+            completed = false,
+            lastFiredDueMillis = null,
+        )
         db.reminderDao().update(updated.toEntity())
         return updated
+    }
+
+    suspend fun markReminderFired(id: Long, dueMillis: Long) {
+        val current = reminder(id) ?: return
+        db.reminderDao().update(current.copy(lastFiredDueMillis = dueMillis).toEntity())
     }
 
     suspend fun rolloverReminders(nowMillis: Long) {
@@ -119,7 +125,7 @@ class AtomicRepository(private val db: AtomicDatabase) {
             reminders = db.reminderDao().getAll().map {
                 BackupReminder(
                     it.id, it.title, it.category, it.notes, it.priority, it.dueAtMillis, it.recurrence,
-                    it.daysMask, it.completed, it.snoozedUntilMillis, it.createdAtMillis,
+                    it.daysMask, it.completed, it.snoozedUntilMillis, it.createdAtMillis, it.lastFiredDueMillis,
                 )
             },
             focusSessions = db.focusSessionDao().getAll().map {
@@ -129,43 +135,45 @@ class AtomicRepository(private val db: AtomicDatabase) {
                 )
             },
         )
-        return json.encodeToString(payload)
+        return BackupCodec.encode(payload)
     }
 
     suspend fun importJson(raw: String) {
-        val payload = json.decodeFromString<BackupPayload>(raw)
-        db.habitDao().deleteAll()
-        db.checkInDao().deleteAll()
-        db.reminderDao().deleteAll()
-        db.focusSessionDao().deleteAll()
-        payload.habits.forEach {
-            db.habitDao().insert(
-                HabitEntity(it.id, it.title, it.category, it.daysMask, it.reminderMinutes, it.cueNote, it.createdEpochDay, it.archived),
-            )
-        }
-        payload.checkIns.forEach {
-            db.checkInDao().upsert(HabitCheckInEntity(habitId = it.habitId, epochDay = it.epochDay, completedAtMillis = it.completedAtMillis))
-        }
-        payload.reminders.forEach {
-            db.reminderDao().insert(
-                ReminderEntity(
-                    it.id, it.title, it.category, it.notes, it.priority, it.dueAtMillis, it.recurrence,
-                    it.daysMask, it.completed, it.snoozedUntilMillis, it.createdAtMillis,
-                ),
-            )
-        }
-        payload.focusSessions.forEach {
-            db.focusSessionDao().insert(
-                FocusSessionEntity(
-                    startedAtMillis = it.startedAtMillis,
-                    endedAtMillis = it.endedAtMillis,
-                    plannedSeconds = it.plannedSeconds,
-                    actualSeconds = it.actualSeconds,
-                    mode = it.mode,
-                    completed = it.completed,
-                    linkedHabitId = it.linkedHabitId,
-                ),
-            )
+        val payload = BackupCodec.decode(raw)
+        db.withTransaction {
+            db.habitDao().deleteAll()
+            db.checkInDao().deleteAll()
+            db.reminderDao().deleteAll()
+            db.focusSessionDao().deleteAll()
+            payload.habits.forEach {
+                db.habitDao().insert(
+                    HabitEntity(it.id, it.title, it.category, it.daysMask, it.reminderMinutes, it.cueNote, it.createdEpochDay, it.archived),
+                )
+            }
+            payload.checkIns.forEach {
+                db.checkInDao().upsert(HabitCheckInEntity(habitId = it.habitId, epochDay = it.epochDay, completedAtMillis = it.completedAtMillis))
+            }
+            payload.reminders.forEach {
+                db.reminderDao().insert(
+                    ReminderEntity(
+                        it.id, it.title, it.category, it.notes, it.priority, it.dueAtMillis, it.recurrence,
+                        it.daysMask, it.completed, it.snoozedUntilMillis, it.createdAtMillis, it.lastFiredDueMillis,
+                    ),
+                )
+            }
+            payload.focusSessions.forEach {
+                db.focusSessionDao().insert(
+                    FocusSessionEntity(
+                        startedAtMillis = it.startedAtMillis,
+                        endedAtMillis = it.endedAtMillis,
+                        plannedSeconds = it.plannedSeconds,
+                        actualSeconds = it.actualSeconds,
+                        mode = it.mode,
+                        completed = it.completed,
+                        linkedHabitId = it.linkedHabitId,
+                    ),
+                )
+            }
         }
     }
 }

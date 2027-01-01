@@ -29,6 +29,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,6 +53,15 @@ fun FocusScreen(viewModel: FocusViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val activity = LocalContext.current as? android.app.Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.restore()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val progress = if (state.plannedSeconds == 0) 0f else 1f - (state.remainingSeconds / state.plannedSeconds.toFloat())
     val animated by animateFloatAsState(progress, tween(220), label = "ring")
     val ringColor = MaterialTheme.colorScheme.primary
@@ -87,13 +101,13 @@ fun FocusScreen(viewModel: FocusViewModel = viewModel()) {
             Slider(
                 value = state.customFocusMinutes.toFloat(),
                 onValueChange = { viewModel.setCustom(it.toInt(), state.customBreakMinutes) },
-                valueRange = 5f..90f,
+                valueRange = 5f..120f,
             )
             Text("Break ${state.customBreakMinutes} min")
             Slider(
                 value = state.customBreakMinutes.toFloat(),
                 onValueChange = { viewModel.setCustom(state.customFocusMinutes, it.toInt()) },
-                valueRange = 1f..20f,
+                valueRange = 1f..45f,
             )
         }
         Spacer(Modifier.height(24.dp))
@@ -120,7 +134,13 @@ fun FocusScreen(viewModel: FocusViewModel = viewModel()) {
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(formatTime(state.remainingSeconds), style = MaterialTheme.typography.displayLarge)
+                Text(
+                    formatTime(state.remainingSeconds),
+                    style = MaterialTheme.typography.displayLarge,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Time remaining ${formatTime(state.remainingSeconds)}"
+                    },
+                )
                 Text(
                     when (state.phase) {
                         FocusPhase.FOCUS -> "In session"

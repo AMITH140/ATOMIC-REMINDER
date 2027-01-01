@@ -81,6 +81,7 @@ data class Reminder(
     val completed: Boolean = false,
     val snoozedUntilMillis: Long? = null,
     val createdAtMillis: Long,
+    val lastFiredDueMillis: Long? = null,
 )
 
 data class FocusSession(

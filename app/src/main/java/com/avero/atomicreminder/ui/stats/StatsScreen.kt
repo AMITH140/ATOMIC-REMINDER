@@ -22,7 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -96,22 +97,33 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 private fun Heatmap(cells: List<HeatCell>) {
     val primary = MaterialTheme.colorScheme.primary
     val empty = MaterialTheme.colorScheme.surfaceVariant
+    val leading = cells.firstOrNull()?.date?.dayOfWeek?.value?.minus(1) ?: 0
+    val padded = List(leading) { null } + cells
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        cells.chunked(7).forEach { week ->
+        padded.chunked(7).forEach { week ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 week.forEach { cell ->
-                    val color = when {
-                        !cell.scheduled -> empty.copy(alpha = 0.45f)
-                        cell.rate <= 0f -> empty
-                        else -> primary.copy(alpha = 0.25f + 0.75f * cell.rate)
+                    if (cell == null) {
+                        Spacer(Modifier.weight(1f).aspectRatio(1f))
+                    } else {
+                        val color = when {
+                            !cell.scheduled -> empty.copy(alpha = 0.45f)
+                            cell.rate <= 0f -> empty
+                            else -> primary.copy(alpha = 0.25f + 0.75f * cell.rate)
+                        }
+                        val label = when {
+                            !cell.scheduled -> "${cell.date}: no habits scheduled"
+                            else -> "${cell.date}: ${(cell.rate * 100).toInt()} percent complete"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(color)
+                                .semantics { contentDescription = label },
+                        )
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(color),
-                    )
                 }
                 repeat(7 - week.size) {
                     Spacer(Modifier.weight(1f))

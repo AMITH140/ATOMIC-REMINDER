@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "atomic_prefs")
@@ -25,6 +26,8 @@ data class UserSettings(
     val activeFocusMode: String = "POMODORO",
     val activeFocusPhase: String = "IDLE",
     val linkedHabitId: Long = -1L,
+    val activeFocusEndAtMillis: Long = 0L,
+    val lastLoggedFocusStartedAt: Long = 0L,
 )
 
 class UserPreferences(private val context: Context) {
@@ -42,8 +45,12 @@ class UserPreferences(private val context: Context) {
             activeFocusMode = prefs[FOCUS_MODE] ?: "POMODORO",
             activeFocusPhase = prefs[FOCUS_PHASE] ?: "IDLE",
             linkedHabitId = prefs[LINKED_HABIT] ?: -1L,
+            activeFocusEndAtMillis = prefs[FOCUS_END_AT] ?: 0L,
+            lastLoggedFocusStartedAt = prefs[FOCUS_LOGGED_STARTED] ?: 0L,
         )
     }
+
+    suspend fun current(): UserSettings = settings.first()
 
     suspend fun setOnboardingComplete(complete: Boolean) {
         context.dataStore.edit { it[ONBOARDING] = complete }
@@ -72,6 +79,8 @@ class UserPreferences(private val context: Context) {
         mode: String,
         phase: String,
         linkedHabitId: Long,
+        endAtMillis: Long = 0L,
+        lastLoggedFocusStartedAt: Long? = null,
     ) {
         context.dataStore.edit {
             it[FOCUS_STARTED] = startedAt
@@ -81,6 +90,10 @@ class UserPreferences(private val context: Context) {
             it[FOCUS_MODE] = mode
             it[FOCUS_PHASE] = phase
             it[LINKED_HABIT] = linkedHabitId
+            it[FOCUS_END_AT] = endAtMillis
+            if (lastLoggedFocusStartedAt != null) {
+                it[FOCUS_LOGGED_STARTED] = lastLoggedFocusStartedAt
+            }
         }
     }
 
@@ -97,5 +110,7 @@ class UserPreferences(private val context: Context) {
         private val FOCUS_MODE = stringPreferencesKey("focus_mode")
         private val FOCUS_PHASE = stringPreferencesKey("focus_phase")
         private val LINKED_HABIT = longPreferencesKey("linked_habit_id")
+        private val FOCUS_END_AT = longPreferencesKey("focus_end_at")
+        private val FOCUS_LOGGED_STARTED = longPreferencesKey("focus_logged_started_at")
     }
 }
