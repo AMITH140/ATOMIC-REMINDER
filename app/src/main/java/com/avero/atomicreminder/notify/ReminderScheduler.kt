@@ -12,20 +12,33 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.avero.atomicreminder.AtomicReminderApplication
+import com.avero.atomicreminder.domain.FocusClock
 import com.avero.atomicreminder.domain.Habit
 import com.avero.atomicreminder.domain.Reminder
+import com.avero.atomicreminder.domain.ReminderFirePolicy
 import com.avero.atomicreminder.domain.ScheduleMath
 import java.util.concurrent.TimeUnit
 
 class ReminderScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(AlarmManager::class.java)
 
+    fun canScheduleExactAlarms(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+    }
+
     fun scheduleReminder(reminder: Reminder) {
-        cancelReminder(reminder.id)
+        cancelReminder(reminder.id, cancelNotification = false)
         if (reminder.completed && reminder.recurrence.name == "NONE") return
+        val now = System.currentTimeMillis()
         val triggerAt = ScheduleMath.effectiveDueMillis(reminder)
-        if (triggerAt <= System.currentTimeMillis()) {
-            enqueueImmediate(NotificationHelper.KIND_REMINDER, reminder.id)
+        if (triggerAt <= now) {
+            if (ReminderFirePolicy.shouldScheduleImmediate(reminder, now)) {
+                enqueueImmediate(NotificationHelper.KIND_REMINDER, reminder.id)
+            }
             return
         }
         scheduleAlarm(
@@ -47,10 +60,12 @@ class ReminderScheduler(private val context: Context) {
         )
     }
 
-    fun cancelReminder(id: Long) {
+    fun cancelReminder(id: Long, cancelNotification: Boolean = true) {
         alarmManager.cancel(pending(reminderRequest(id), NotificationHelper.KIND_REMINDER, id))
         WorkManager.getInstance(context).cancelUniqueWork(workName(NotificationHelper.KIND_REMINDER, id))
-        NotificationHelper.cancelReminder(context, id)
+        if (cancelNotification) {
+            NotificationHelper.cancelReminder(context, id)
+        }
     }
 
     fun cancelHabit(id: Long) {
@@ -60,10 +75,47 @@ class ReminderScheduler(private val context: Context) {
 
     suspend fun rescheduleAll() {
         val app = context.applicationContext as AtomicReminderApplication
-        app.container.repository.rolloverReminders(System.currentTimeMillis())
         app.container.repository.reminders().forEach { scheduleReminder(it) }
         app.container.repository.habits().forEach { scheduleHabit(it) }
+        restoreFocusAlarm()
         enqueueWatchdog()
+    }
+
+    suspend fun restoreFocusAlarm() {
+        val app = context.applicationContext as AtomicReminderApplication
+        val settings = app.container.preferences.current()
+        if (settings.activeFocusRunning && settings.activeFocusEndAtMillis > System.currentTimeMillis()) {
+            scheduleFocusAlarm(settings.activeFocusEndAtMillis)
+        } else if (settings.activeFocusRunning) {
+            FocusCompletion.completeIfDue(context)
+        } else {
+            cancelFocusAlarm()
+        }
+    }
+
+    fun scheduleFocusAlarm(endAtMillis: Long) {
+        val pending = focusPending()
+        val remaining = FocusClock.remainingSeconds(endAtMillis, System.currentTimeMillis())
+        if (remaining <= 0) {
+            enqueueFocusComplete()
+            return
+        }
+        try {
+            if (canScheduleExactAlarms()) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAtMillis, pending)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAtMillis, pending)
+                enqueueFocusComplete(endAtMillis)
+            }
+        } catch (_: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAtMillis, pending)
+            enqueueFocusComplete(endAtMillis)
+        }
+    }
+
+    fun cancelFocusAlarm() {
+        alarmManager.cancel(focusPending())
+        WorkManager.getInstance(context).cancelUniqueWork(FOCUS_WORK)
     }
 
     fun enqueueWatchdog() {
@@ -77,13 +129,8 @@ class ReminderScheduler(private val context: Context) {
 
     private fun scheduleAlarm(requestCode: Int, triggerAt: Long, kind: String, id: Long) {
         val pending = pending(requestCode, kind, id)
-        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            alarmManager.canScheduleExactAlarms()
-        } else {
-            true
-        }
         try {
-            if (canExact) {
+            if (canScheduleExactAlarms()) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
             } else {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
@@ -119,6 +166,18 @@ class ReminderScheduler(private val context: Context) {
         )
     }
 
+    private fun enqueueFocusComplete(endAtMillis: Long = System.currentTimeMillis()) {
+        val delay = (endAtMillis - System.currentTimeMillis()).coerceAtLeast(0)
+        val request = OneTimeWorkRequestBuilder<FocusCompleteWorker>()
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            FOCUS_WORK,
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
     private fun pending(requestCode: Int, kind: String, id: Long): PendingIntent {
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             putExtra(NotificationHelper.EXTRA_KIND, kind)
@@ -132,7 +191,22 @@ class ReminderScheduler(private val context: Context) {
         )
     }
 
-    private fun reminderRequest(id: Long) = (30_000 + id).toInt()
-    private fun habitRequest(id: Long) = (40_000 + id).toInt()
+    private fun focusPending(): PendingIntent {
+        val intent = Intent(context, FocusAlarmReceiver::class.java)
+        return PendingIntent.getBroadcast(
+            context,
+            FOCUS_REQUEST,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun reminderRequest(id: Long) = 30_000 + (id % 9_000).toInt()
+    private fun habitRequest(id: Long) = 40_000 + (id % 9_000).toInt()
     private fun workName(kind: String, id: Long) = "fire-$kind-$id"
+
+    companion object {
+        private const val FOCUS_REQUEST = 50_000
+        private const val FOCUS_WORK = "focus-complete"
+    }
 }

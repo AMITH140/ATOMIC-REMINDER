@@ -44,6 +44,7 @@ data class BackupReminder(
     val completed: Boolean,
     val snoozedUntilMillis: Long? = null,
     val createdAtMillis: Long,
+    val lastFiredDueMillis: Long? = null,
 )
 
 @Serializable

@@ -4,11 +4,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.avero.atomicreminder.AtomicReminderApplication
+import com.avero.atomicreminder.domain.ScheduleMath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -18,6 +21,19 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 ReminderDispatcher.fire(context, kind, id)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+class FocusAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                FocusCompletion.completeIfDue(context)
             } finally {
                 pending.finish()
             }
@@ -59,7 +75,10 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_TIME_CHANGED &&
             action != Intent.ACTION_TIMEZONE_CHANGED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != "android.intent.action.QUICKBOOT_POWERON" &&
+            action != "com.htc.intent.action.QUICKBOOT_POWERON" &&
+            action != "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
         ) {
             return
         }
@@ -83,13 +102,22 @@ object ReminderDispatcher {
         when (kind) {
             NotificationHelper.KIND_HABIT -> {
                 val habit = app.container.repository.habit(id) ?: return
-                NotificationHelper.showHabitReminder(context, habit.id, habit.title, habit.cueNote)
+                val today = LocalDate.now(ZoneId.systemDefault()).toEpochDay()
+                val alreadyDone = app.container.repository.isHabitCheckedIn(habit.id, today)
+                if (!alreadyDone && !habit.archived) {
+                    NotificationHelper.showHabitReminder(context, habit.id, habit.title, habit.cueNote)
+                }
                 app.container.scheduler.scheduleHabit(habit)
             }
             else -> {
                 val reminder = app.container.repository.reminder(id) ?: return
+                val now = System.currentTimeMillis()
+                val due = ScheduleMath.effectiveDueMillis(reminder)
                 if (reminder.completed && reminder.recurrence.name == "NONE") return
+                if (reminder.lastFiredDueMillis == due) return
+                if (due > now + 15_000L) return
                 NotificationHelper.showReminder(context, reminder)
+                app.container.repository.markReminderFired(reminder.id, due)
             }
         }
     }

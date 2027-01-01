@@ -19,7 +19,7 @@ fun OnboardingScreen(onContinue: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(28.dp),
+            .padding(horizontal = 28.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.Center,
     ) {
         Text("Atomic Reminder", style = MaterialTheme.typography.headlineLarge)

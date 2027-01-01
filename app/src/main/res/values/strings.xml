@@ -8,4 +8,12 @@
     <string name="action_complete">Complete</string>
     <string name="action_snooze">Snooze</string>
     <string name="habit_due_now">Time for this habit</string>
+    <string name="focus_complete_title">Focus complete</string>
+    <string name="focus_complete_body">Nice work. Take a short break.</string>
+    <string name="break_over_title">Break over</string>
+    <string name="break_over_body">Ready for another focused block?</string>
+    <string name="privacy_options">Privacy options</string>
+    <string name="exact_alarm_granted">Exact alarms allowed</string>
+    <string name="exact_alarm_needed">Exact alarms help reminders fire on time, even in Doze.</string>
+    <string name="allow_exact_alarms">Allow exact alarms</string>
 </resources>

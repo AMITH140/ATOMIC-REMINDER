@@ -53,6 +53,7 @@ fun ReminderEntity.toDomain() = Reminder(
     completed = completed,
     snoozedUntilMillis = snoozedUntilMillis,
     createdAtMillis = createdAtMillis,
+    lastFiredDueMillis = lastFiredDueMillis,
 )
 
 fun Reminder.toEntity() = ReminderEntity(
@@ -67,6 +68,7 @@ fun Reminder.toEntity() = ReminderEntity(
     completed = completed,
     snoozedUntilMillis = snoozedUntilMillis,
     createdAtMillis = createdAtMillis,
+    lastFiredDueMillis = lastFiredDueMillis,
 )
 
 fun FocusSessionEntity.toDomain() = FocusSession(

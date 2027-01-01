@@ -1,22 +1,22 @@
 package com.avero.atomicreminder.ui.focus
 
 import android.app.Application
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.avero.atomicreminder.AtomicReminderApplication
+import com.avero.atomicreminder.domain.FocusClock
 import com.avero.atomicreminder.domain.FocusMode
 import com.avero.atomicreminder.domain.FocusPhase
-import com.avero.atomicreminder.domain.FocusSession
 import com.avero.atomicreminder.domain.FocusStats
 import com.avero.atomicreminder.domain.Habit
-import com.avero.atomicreminder.notify.NotificationHelper
+import com.avero.atomicreminder.notify.FocusCompletion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -39,6 +39,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AtomicReminderApplication
     private val repo = app.container.repository
     private val prefs = app.container.preferences
+    private val scheduler = app.container.scheduler
 
     private val mode = MutableStateFlow(FocusMode.POMODORO)
     private val phase = MutableStateFlow(FocusPhase.IDLE)
@@ -49,8 +50,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val customBreak = MutableStateFlow(5)
     private val linkedHabit = MutableStateFlow<Long?>(null)
     private var startedAt = 0L
+    private var endAtMillis = 0L
     private var ticker: Job? = null
-    private var lastTickElapsed = 0L
 
     val uiState: StateFlow<FocusUiState> = combine(
         combine(mode, phase, remaining, planned, running) { m, p, r, pl, run ->
@@ -81,6 +82,37 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 customBreak.value = settings.customBreakMinutes
             }
         }
+        viewModelScope.launch { restore() }
+    }
+
+    fun restore() {
+        viewModelScope.launch {
+            val settings = prefs.settings.first()
+            mode.value = runCatching { FocusMode.valueOf(settings.activeFocusMode) }.getOrDefault(FocusMode.POMODORO)
+            phase.value = runCatching { FocusPhase.valueOf(settings.activeFocusPhase) }.getOrDefault(FocusPhase.IDLE)
+            planned.value = settings.activeFocusPlannedSeconds.takeIf { it > 0 }
+                ?: FocusStats.plannedSeconds(mode.value, settings.customFocusMinutes)
+            startedAt = settings.activeFocusStartedAt
+            linkedHabit.value = settings.linkedHabitId.takeIf { it >= 0L }
+            endAtMillis = settings.activeFocusEndAtMillis
+            val restored = FocusClock.restoredRemaining(
+                running = settings.activeFocusRunning,
+                storedRemainingSeconds = settings.activeFocusRemainingSeconds.takeIf { it > 0 } ?: planned.value,
+                endAtMillis = settings.activeFocusEndAtMillis,
+                nowMillis = System.currentTimeMillis(),
+            )
+            remaining.value = restored
+            if (settings.activeFocusRunning && restored <= 0) {
+                FocusCompletion.completeIfDue(getApplication())
+                applyStoredState()
+            } else if (settings.activeFocusRunning && restored > 0) {
+                running.value = true
+                startTicker()
+            } else {
+                running.value = false
+                ticker?.cancel()
+            }
+        }
     }
 
     fun selectMode(newMode: FocusMode) {
@@ -89,6 +121,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         phase.value = FocusPhase.IDLE
         planned.value = FocusStats.plannedSeconds(newMode, customFocus.value)
         remaining.value = planned.value
+        persist()
     }
 
     fun setCustom(focusMinutes: Int, breakMinutes: Int) {
@@ -103,6 +136,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun linkHabit(id: Long?) {
         linkedHabit.value = id
+        persist()
     }
 
     fun start() {
@@ -113,75 +147,61 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             startedAt = System.currentTimeMillis()
         }
         running.value = true
-        lastTickElapsed = SystemClock.elapsedRealtime()
-        ticker?.cancel()
-        ticker = viewModelScope.launch {
-            while (isActive && running.value) {
-                delay(250)
-                val now = SystemClock.elapsedRealtime()
-                val delta = ((now - lastTickElapsed) / 1000).toInt()
-                if (delta > 0) {
-                    lastTickElapsed += delta * 1000L
-                    remaining.value = (remaining.value - delta).coerceAtLeast(0)
-                    if (remaining.value == 0) onPhaseComplete()
-                }
-            }
-        }
+        endAtMillis = FocusClock.endAtMillis(System.currentTimeMillis(), remaining.value)
+        startTicker()
+        scheduler.scheduleFocusAlarm(endAtMillis)
         persist()
     }
 
     fun pause() {
+        remaining.value = FocusClock.restoredRemaining(true, remaining.value, endAtMillis, System.currentTimeMillis())
         running.value = false
+        endAtMillis = 0L
         ticker?.cancel()
+        scheduler.cancelFocusAlarm()
         persist()
     }
 
     fun reset() {
         running.value = false
         ticker?.cancel()
+        scheduler.cancelFocusAlarm()
         phase.value = FocusPhase.IDLE
         planned.value = FocusStats.plannedSeconds(mode.value, customFocus.value)
         remaining.value = planned.value
+        startedAt = 0L
+        endAtMillis = 0L
         persist()
     }
 
-    private fun onPhaseComplete() {
-        running.value = false
+    private fun startTicker() {
         ticker?.cancel()
-        if (phase.value == FocusPhase.FOCUS) {
-            val ended = System.currentTimeMillis()
-            viewModelScope.launch {
-                repo.logFocusSession(
-                    FocusSession(
-                        startedAtMillis = startedAt,
-                        endedAtMillis = ended,
-                        plannedSeconds = planned.value,
-                        actualSeconds = planned.value,
-                        mode = mode.value,
-                        completed = true,
-                        linkedHabitId = linkedHabit.value,
-                    ),
-                )
+        ticker = viewModelScope.launch {
+            while (isActive && running.value) {
+                val left = FocusClock.remainingSeconds(endAtMillis, System.currentTimeMillis())
+                remaining.value = left
+                if (left <= 0) {
+                    running.value = false
+                    FocusCompletion.completeIfDue(getApplication())
+                    applyStoredState()
+                    break
+                }
+                delay(250)
             }
-            NotificationHelper.showFocusComplete(
-                getApplication(),
-                "Focus complete",
-                "Nice work. Take a short break.",
-            )
-            phase.value = FocusPhase.BREAK
-            planned.value = FocusStats.breakSeconds(mode.value, customBreak.value)
-            remaining.value = planned.value
-        } else {
-            NotificationHelper.showFocusComplete(
-                getApplication(),
-                "Break over",
-                "Ready for another focused block?",
-            )
-            phase.value = FocusPhase.IDLE
-            planned.value = FocusStats.plannedSeconds(mode.value, customFocus.value)
-            remaining.value = planned.value
         }
-        persist()
+    }
+
+    private suspend fun applyStoredState() {
+        val settings = prefs.settings.first()
+        mode.value = runCatching { FocusMode.valueOf(settings.activeFocusMode) }.getOrDefault(mode.value)
+        phase.value = runCatching { FocusPhase.valueOf(settings.activeFocusPhase) }.getOrDefault(FocusPhase.IDLE)
+        planned.value = settings.activeFocusPlannedSeconds.takeIf { it > 0 } ?: planned.value
+        remaining.value = settings.activeFocusRemainingSeconds
+        running.value = settings.activeFocusRunning
+        startedAt = settings.activeFocusStartedAt
+        endAtMillis = settings.activeFocusEndAtMillis
+        linkedHabit.value = settings.linkedHabitId.takeIf { it >= 0L }
+        ticker?.cancel()
     }
 
     private fun persist() {
@@ -194,6 +214,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 mode = mode.value.name,
                 phase = phase.value.name,
                 linkedHabitId = linkedHabit.value ?: -1L,
+                endAtMillis = endAtMillis,
             )
         }
     }

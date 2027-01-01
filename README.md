@@ -6,7 +6,7 @@ A lightweight Android app for daily habits, timed reminders, and deep-work focus
 
 - Android Studio Ladybug or newer
 - JDK 17+
-- Android SDK 35
+- Android SDK 36
 
 ## Open and run
 
@@ -41,6 +41,8 @@ export ADMOB_BANNER_UNIT_ID=ca-app-pub-xxxxxxxxxxxxxxxx/zzzzzzzzzz
 
 The App ID is injected through `manifestPlaceholders`. The banner unit ID is exposed as `BuildConfig.ADMOB_BANNER_UNIT_ID`.
 
+Ads initialize only after the Google User Messaging Platform (UMP) consent flow. Create a GDPR / European regulations message in AdMob for the same App ID before shipping production ads. If consent is required and not granted, the banner slot stays collapsed.
+
 ## Release signing
 
 Create a root `keystore.properties` file (gitignored):
@@ -68,6 +70,7 @@ Keep `keystore.properties`, `*.jks`, `*.keystore`, and `local.properties` out of
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 ./gradlew bundleRelease
+./gradlew lint
 ```
 
 ## Features
@@ -78,3 +81,4 @@ Keep `keystore.properties`, `*.jks`, `*.keystore`, and `local.properties` out of
 - Local notifications with Complete / Snooze
 - JSON backup and restore
 - One adaptive banner on Today and Progress
+- versionCode 3 / versionName 1.2.0, targetSdk 36

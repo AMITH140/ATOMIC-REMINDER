@@ -9,10 +9,13 @@ import com.avero.atomicreminder.domain.FocusSummary
 import com.avero.atomicreminder.domain.Habit
 import com.avero.atomicreminder.domain.HabitStreaks
 import com.avero.atomicreminder.domain.ScheduleMath
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -38,13 +41,23 @@ data class StatsUiState(
 
 class StatsViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = (application as AtomicReminderApplication).container.repository
+    private val today = MutableStateFlow(LocalDate.now())
+
+    init {
+        viewModelScope.launch {
+            while (true) {
+                today.value = LocalDate.now()
+                delay(30_000)
+            }
+        }
+    }
 
     val uiState: StateFlow<StatsUiState> = combine(
         repo.observeHabits(),
         repo.observeCheckIns(),
         repo.observeFocusSessions(),
-    ) { habits, checkIns, sessions ->
-        val today = LocalDate.now()
+        today,
+    ) { habits, checkIns, sessions, today ->
         val month = YearMonth.from(today)
         val stats = habits.map { habit ->
             val days = checkIns.filter { it.habitId == habit.id }.map { it.epochDay }.toSet()

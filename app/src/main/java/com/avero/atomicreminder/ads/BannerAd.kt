@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avero.atomicreminder.AtomicReminderApplication
 import com.avero.atomicreminder.BuildConfig
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
@@ -25,11 +27,13 @@ import com.google.android.gms.ads.LoadAdError
 @Composable
 fun AdaptiveBannerAd(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val app = context.applicationContext as AtomicReminderApplication
+    val canRequestAds by app.container.adsConsent.canRequestAds.collectAsStateWithLifecycle()
     val widthDp = LocalConfiguration.current.screenWidthDp
     var visible by remember { mutableStateOf(true) }
     var adView by remember { mutableStateOf<AdView?>(null) }
 
-    if (!visible) return
+    if (!canRequestAds || !visible) return
 
     AndroidView(
         modifier = modifier
@@ -55,7 +59,6 @@ fun AdaptiveBannerAd(modifier: Modifier = Modifier) {
                 } catch (_: Exception) {
                     visible = false
                 }
-                adView = this
             }
         },
         update = { view ->
@@ -66,6 +69,7 @@ fun AdaptiveBannerAd(modifier: Modifier = Modifier) {
     DisposableEffect(Unit) {
         onDispose {
             adView?.destroy()
+            adView = null
         }
     }
 }

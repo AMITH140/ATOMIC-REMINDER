@@ -102,7 +102,7 @@ object NotificationHelper {
         val launch = PendingIntent.getActivity(
             context,
             9,
-            Intent(context, MainActivity::class.java).putExtra("open_focus", true),
+            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_FOCUS, true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_FOCUS)

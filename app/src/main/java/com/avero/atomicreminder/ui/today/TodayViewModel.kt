@@ -13,9 +13,12 @@ import com.avero.atomicreminder.domain.Reminder
 import com.avero.atomicreminder.domain.ReminderLogic
 import com.avero.atomicreminder.domain.ScheduleMath
 import com.avero.atomicreminder.domain.Weekdays
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -38,13 +41,23 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AtomicReminderApplication
     private val repo = app.container.repository
     private val scheduler = app.container.scheduler
+    private val today = MutableStateFlow(LocalDate.now())
+
+    init {
+        viewModelScope.launch {
+            while (true) {
+                today.value = LocalDate.now()
+                delay(30_000)
+            }
+        }
+    }
 
     val uiState: StateFlow<TodayUiState> = combine(
         repo.observeHabits(),
         repo.observeCheckIns(),
         repo.observeReminders(),
-    ) { habits, checkIns, reminders ->
-        val today = LocalDate.now()
+        today,
+    ) { habits, checkIns, reminders, today ->
         val todayCheckIns = checkIns.filter { it.epochDay == today.toEpochDay() }.map { it.habitId }.toSet()
         val rows = habits.filter { ScheduleMath.isHabitScheduledOn(it, today) }.map { habit ->
             val completedDays = checkIns.filter { it.habitId == habit.id }.map { it.epochDay }.toSet()
@@ -68,7 +81,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleHabit(habitId: Long) {
         viewModelScope.launch {
-            repo.toggleCheckIn(habitId, LocalDate.now().toEpochDay(), System.currentTimeMillis())
+            repo.toggleCheckIn(habitId, today.value.toEpochDay(), System.currentTimeMillis())
         }
     }
 
@@ -88,7 +101,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveReminder(reminder: Reminder) {
         viewModelScope.launch {
-            val id = repo.saveReminder(reminder)
+            val id = repo.saveReminder(reminder.copy(lastFiredDueMillis = null, completed = false))
             repo.reminder(id)?.let { scheduler.scheduleReminder(it) }
         }
     }
@@ -103,13 +116,16 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
     fun completeReminder(id: Long) {
         viewModelScope.launch {
             val updated = repo.completeReminder(id, System.currentTimeMillis())
+            scheduler.cancelReminder(id)
             if (updated != null) scheduler.scheduleReminder(updated)
         }
     }
 
     fun snoozeReminder(id: Long) {
         viewModelScope.launch {
-            val updated = repo.snoozeReminder(id, System.currentTimeMillis(), 10)
+            val minutes = app.container.preferences.settings.first().snoozeMinutes
+            val updated = repo.snoozeReminder(id, System.currentTimeMillis(), minutes)
+            scheduler.cancelReminder(id)
             if (updated != null) scheduler.scheduleReminder(updated)
         }
     }
@@ -118,7 +134,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
         title = "",
         category = "Health",
         daysMask = Weekdays.ALL,
-        createdEpochDay = LocalDate.now().toEpochDay(),
+        createdEpochDay = today.value.toEpochDay(),
     )
 
     fun newReminder(): Reminder = Reminder(
